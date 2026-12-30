@@ -17,7 +17,18 @@ const sun = new THREE.DirectionalLight(0xfff0d0, 2.3); sun.position.set(7, 15, 1
 sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 12, bottom: -12, near: 1, far: 40 });
 sun.shadow.bias = -.0006; sun.shadow.normalBias = .03; scene.add(sun);
 let W = 1, H = 1;
-function resize() { W = innerWidth; H = innerHeight; renderer.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix(); }
+// Touch screens get a play area with a control deck around it: below in portrait, at the sides in landscape.
+const touch = matchMedia('(pointer:coarse)').matches || new URLSearchParams(location.search).has('touch');
+document.body.classList.toggle('touch', touch);
+const FULL = { x: 0, y: 0, w: 1, h: 1 }, PLAY = { x: 0, y: 0, w: 1, h: 1 };
+const view = () => G.mode === 'title' ? FULL : PLAY;
+function resize() {
+  W = innerWidth; H = innerHeight; renderer.setSize(W, H, false);
+  const land = W > H, [t, x, b] = !touch ? [0, 0, 0] : land ? [34, 168, 0] : [80, 0, 212];
+  Object.assign(FULL, { w: W, h: H }); Object.assign(PLAY, { x, y: t, w: W - 2 * x, h: Math.max(120, H - t - b) });
+  document.body.classList.toggle('land', touch && land); document.body.classList.toggle('port', touch && !land);
+  for (const [k, v] of [['--vt', t], ['--vx', x], ['--vb', H - PLAY.y - PLAY.h]]) document.documentElement.style.setProperty(k, v + 'px');
+}
 addEventListener('resize', resize);
 
 const diner = buildDiner(scene), tables = diner.tables;
@@ -49,14 +60,14 @@ const flat2 = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const tagBox = $('tags'), pr = V3();
 function place(el, x, y, z) {
   pr.set(x, y, z).project(cam);
-  const off = pr.z > 1 || Math.abs(pr.x) > 1.25 || Math.abs(pr.y) > 1.3;
+  const v = view(), off = pr.z > 1 || Math.abs(pr.x) > 1.25 || Math.abs(pr.y) > 1.3;
   el.style.visibility = off ? 'hidden' : '';
-  el.style.transform = `translate(${((pr.x + 1) / 2 * W).toFixed(1)}px,${((1 - pr.y) / 2 * H).toFixed(1)}px)`;
+  el.style.transform = `translate(${(v.x + (pr.x + 1) / 2 * v.w).toFixed(1)}px,${(v.y + (1 - pr.y) / 2 * v.h).toFixed(1)}px)`;
 }
 function el(cls, html = '') { const e = document.createElement('div'); e.className = cls; e.innerHTML = html; tagBox.append(e); return e; }
 function pop(pos, text, size) {
   if (G.mode === 'title') return;
-  const e = el('pop', '<span class="big" style="position:absolute;translate:-50% -50%;white-space:nowrap"></span>'); e.firstChild.textContent = text; if (size) e.style.fontSize = size + 'px';
+  const e = el('pop', '<span class="big" style="position:absolute;translate:-50% -50%;white-space:nowrap"></span>'); e.firstChild.textContent = text; if (size) e.style.fontSize = size * (touch ? .7 : 1) + 'px';
   G.fx.push({ e, x: pos.x, y: pos.y + 1.7, z: pos.z, t: 0, life: 1.3, up(f, dt) { f.y += dt * 1.1; place(e, f.x, f.y, f.z); e.style.opacity = f.t > .9 ? 1 - (f.t - .9) / .4 : 1; }, end() { e.remove(); } });
 }
 let memeT = 0;
@@ -67,6 +78,7 @@ function meme(a, b = '', ms = 1400, cls = 'high') {
 }
 function say(g, text, sec = 2.6) {
   if (!text || !g.tag) return;
+  if (touch) tagBox.querySelectorAll('.say').forEach(o => o.parentNode !== g.tag && o.remove()); // small screen, one voice at a time
   let s = g.tag.querySelector('.say'); if (!s) { s = document.createElement('div'); s.className = 'say'; g.tag.append(s); }
   s.textContent = text; g.sayT = sec; Sfx.talk(g.pitch || 1);
 }
@@ -317,16 +329,21 @@ addEventListener('keyup', e => { if (KEY[e.code]) keys[KEY[e.code]] = 0; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = 0; });
 document.addEventListener('visibilitychange', () => { if (document.hidden && G.mode === 'play' && !auto) pause(true); });
 const mouse = { x: 0, y: 0 }; addEventListener('pointermove', e => { mouse.x = e.clientX / W * 2 - 1; mouse.y = e.clientY / H * 2 - 1; });
-if (matchMedia('(pointer:coarse)').matches || new URLSearchParams(location.search).has('touch')) { document.body.classList.add('touch'); $('keys').innerHTML = '<b>Drag</b> on the left to run. <b>Buttons</b> on the right for violence.'; }
+if (touch) {
+  $('keys').innerHTML = '<b>Drag</b> on the left to run. <b>Buttons</b> on the right for violence.';
+  $('extras').append($('b-pov'), $('b-mute')); // the pause menu holds what you rarely need
+  for (const e of ['gesturestart', 'dblclick', 'contextmenu']) document.addEventListener(e, x => { if (x.target.id !== 'card') x.preventDefault(); });
+}
 { const s = $('stick'), n = $('nub'), k = n.firstElementChild; let id = null, ox = 0, oy = 0;
-  const end = e => { if (e.pointerId === id) { id = null; stick.x = stick.z = 0; n.hidden = true; } };
-  s.addEventListener('pointerdown', e => { id = e.pointerId; s.setPointerCapture(id); ox = e.clientX; oy = e.clientY; n.hidden = false; n.style.left = ox + 'px'; n.style.top = oy + 'px'; k.style.transform = ''; });
+  const end = e => { if (e.pointerId === id) { id = null; stick.x = stick.z = 0; n.classList.remove('live'); n.style.left = n.style.top = k.style.transform = ''; } };
+  s.addEventListener('pointerdown', e => { id = e.pointerId; s.setPointerCapture(id); ox = e.clientX; oy = e.clientY; n.classList.add('live'); n.style.left = ox + 'px'; n.style.top = oy + 'px'; k.style.transform = ''; });
   s.addEventListener('pointermove', e => { if (e.pointerId !== id) return; let x = (e.clientX - ox) / 48, y = (e.clientY - oy) / 48; const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; } stick.x = x; stick.z = y; k.style.transform = `translate(${x * 40}px,${y * 40}px)`; });
   s.addEventListener('pointerup', end); s.addEventListener('pointercancel', end); }
 [['p-dash', dash], ['p-yeet', yeet], ['p-swap', cycle]].forEach(([i, f]) => $(i).addEventListener('pointerdown', f));
 function readInput() { if (auto) return auto(); let x = (keys.r || 0) - (keys.l || 0) + stick.x, z = (keys.d || 0) - (keys.u || 0) + stick.z; const l = Math.hypot(x, z); if (l > 1) { x /= l; z /= l; } return { x, z }; }
-function mute() { $('b-mute').textContent = Sfx.toggle() ? 'Unmute' : 'Mute'; }
-function pov() { G.pov = !G.pov; $('b-pov').textContent = G.pov ? 'Normal' : 'POV'; if (G.pov) meme('POV: you are the plate', '', 1300); }
+function names() { $('b-mute').textContent = touch ? 'Sound: ' + (Sfx.muted ? 'off' : 'on') : Sfx.muted ? 'Unmute' : 'Mute'; $('b-pov').textContent = touch ? 'Plate POV: ' + (G.pov ? 'on' : 'off') : G.pov ? 'Normal' : 'POV'; }
+function mute() { Sfx.toggle(); names(); }
+function pov() { G.pov = !G.pov; names(); if (G.pov) meme('POV: you are the plate', '', 1300); }
 function pause(on) { if (on && G.mode !== 'play') return; G.mode = on ? 'pause' : 'play'; $('paused').hidden = !on; Sfx.music(!on); }
 
 /* ---------- plate update ---------- */
@@ -368,7 +385,7 @@ function updatePlate(p, i, dt) {
   const onT = p.state === 'table' || p.state === 'done', wash = p.state === 'wash', lie = p.food || onT ? 1 : 0;
   p.flat = damp(p.flat, p.state === 'done' ? .55 : lie, 12, dt); p.sit = damp(p.sit, onT && !p.air || wash ? 1 : 0, 14, dt);
   const F = p.flat, L = (a, b) => a + (b - a) * F, spd = Math.hypot(p.vel.x, p.vel.z), run = clamp(spd / 6, 0, 1), sw = Math.sin(p.run) * run;
-  m.root.position.copy(p.pos); let y = p.yaw; y = Math.atan2(Math.sin(y), Math.cos(y)); if (!(me && G.pov)) y = clamp(y, -1.9, 1.9); if (p.sit > .5) y = 0; m.root.rotation.y = damp(m.root.rotation.y, y, 16, dt);
+  m.root.scale.setScalar(touch && G.mode !== 'title' ? 1.2 : 1); m.root.position.copy(p.pos); let y = p.yaw; y = Math.atan2(Math.sin(y), Math.cos(y)); if (!(me && G.pov)) y = clamp(y, -1.9, 1.9); if (p.sit > .5) y = 0; m.root.rotation.y = damp(m.root.rotation.y, y, 16, dt);
   m.body.position.y = L(.98, .64) * (1 - p.sit) + p.sit * L(.62, .08) + Math.abs(Math.cos(p.run)) * run * .1 + (spd < .5 && !p.sit ? Math.sin(G.clock * 3 + i) * .02 : 0);
   m.disc.rotation.x = L(1.24, .1) + run * .12; m.disc.rotation.z = sw * .09 - (p.food ? o.x * .4 : 0); m.disc.rotation.y = 0;
   m.legs.forEach((l, k) => { l.visible = p.sit < .5; l.rotation.x = Math.sin(p.run + k * Math.PI) * run * 1.05; });
@@ -469,30 +486,32 @@ function addPuddle(x, z) { const g = new THREE.Group(); [[0, 0, .95], [.6, .3, .
 const stars = n => '★'.repeat(Math.floor(n)) + (n % 1 >= .5 ? '½' : '') || '0';
 function objective() {
   const p = active(); let t = null, pos = null;
-  if (!p || !canDrive(p) && !p.air) { const n = live().some(canDrive); t = n ? 'Press Tab. Someone needs you.' : 'Every plate is busy. Reflect on your choices.'; }
+  if (!p || !canDrive(p) && !p.air) { const n = live().some(canDrive); t = n ? (touch ? 'Hit SWAP' : 'Press Tab') + '. Someone needs you.' : 'Every plate is busy. Reflect on your choices.'; }
   else if (p.state === 'done') { t = 'You are dirty. Get off the table.'; pos = V3(p.pos.x, 2.1, p.pos.z); }
-  else if (p.food) { const g = G.guests.filter(g => g.state === 'wait' && (g.food === p.food.type || g.d.any)).sort((a, b) => a.left - b.left)[0]; if (g) { t = `Take the ${FOODS[p.food.type].name} to ${g.d.name}`; pos = V3(g.t.x, 1.9, g.t.z + .2); } else t = 'Nobody ordered this. E to yeet it.'; }
+  else if (p.food) { const g = G.guests.filter(g => g.state === 'wait' && (g.food === p.food.type || g.d.any)).sort((a, b) => a.left - b.left)[0]; if (g) { t = `Take the ${FOODS[p.food.type].name} to ${g.d.name}`; pos = V3(g.t.x, 1.9, g.t.z + .2); } else t = 'Nobody ordered this. ' + (touch ? 'YEET it.' : 'E to yeet it.'); }
   else if (p.dirty) { t = 'You are crusty. Go to the spa.'; pos = V3(SPA.x, 2, SPA.z); }
   else { const w = G.pass.map((f, i) => f && [i, Math.min(...G.guests.filter(g => g.state === 'wait' && g.food === f.type).map(g => g.left), 999)]).filter(Boolean).sort((a, b) => a[1] - b[1])[0]; if (w) { t = `Stand under the ${FOODS[G.pass[w[0]].type].name}`; pos = V3(PASS_X[w[0]], 2.6, -5.1); } else t = G.closing && !G.guests.length ? 'Closing up' : 'Waiting on the kitchen'; }
   return { t, pos };
 }
 // When the target is off screen, a marker on the screen edge points the way.
 function pointer(pos) {
-  const e = $('ptr'); let off = false;
+  const e = $('ptr'), v = view(); let off = false;
   if (pos) { pr.copy(pos).project(cam); if (pr.z > 1) { pr.x *= -1; pr.y = -1; } off = Math.abs(pr.x) > .94 || Math.abs(pr.y) > .96; }
   e.hidden = !off; if (!off) return;
   const k = 1 / Math.max(Math.abs(pr.x) / .88, Math.abs(pr.y) / .8), x = pr.x * k, y = pr.y * k;
-  e.style.transform = `translate(${(x + 1) / 2 * W}px,${(1 - y) / 2 * H}px) rotate(${Math.atan2(-y * H, x * W)}rad)`;
+  e.style.transform = `translate(${v.x + (x + 1) / 2 * v.w}px,${v.y + (1 - y) / 2 * v.h}px) rotate(${Math.atan2(-y * v.h, x * v.w)}rad)`;
 }
 const STATUS = { table: 'being eaten off', done: 'get me OUT', wash: 'in the spa', dead: 'in pieces' };
+const SHORT = { table: 'eaten', done: 'done!', wash: 'spa', dead: 'RIP' }; // phone cards are tiny
 let hudKey = '';
 function hud() {
   $('h-shift').textContent = 'Shift ' + G.shift; const s = Math.max(0, Math.ceil(G.time)); $('h-time').textContent = G.closing ? 'last call' : (s / 60 | 0) + ':' + String(s % 60).padStart(2, '0');
   $('stars').textContent = stars(G.stars); $('h-combo').textContent = 'x' + mult().toFixed(1); $('h-tips').textContent = '$' + G.tips;
   const o = objective(); $('goal').textContent = o.t; arrow.visible = !!o.pos && !G.pov; if (o.pos) arrow.position.set(o.pos.x, o.pos.y + .35 + Math.sin(G.clock * 6) * .14, o.pos.z); arrow.rotation.y = G.clock * 2.5; pointer(o.pos);
-  const rows = G.plates.map((p, i) => ({ p, i, on: i === G.active, help: p.state === 'done' && (p.threat || G.cat.target === p), st: p.food && p.state === 'idle' ? 'has ' + p.food.type : STATUS[p.state] || (p.dirty ? 'crusty' : 'ready') }));
+  const rows = G.plates.map((p, i) => ({ p, i, on: i === G.active, help: p.state === 'done' && (p.threat || G.cat.target === p), st: p.food && p.state === 'idle' ? (touch ? 'food' : 'has ' + p.food.type) : (touch ? SHORT : STATUS)[p.state] || (p.dirty ? 'crusty' : 'ready') }));
+  if (touch) { const a = active(), hop = a && a.state === 'done' ? 'HOP' : 'DASH'; $('p-yeet').classList.toggle('dim', !(a && a.food && a.state === 'idle')); $('p-swap').classList.toggle('dim', !rows.some(r => !r.on && canDrive(r.p))); if ($('p-dash').textContent !== hop) $('p-dash').textContent = hop; }
   const key = rows.map(r => [r.on, r.help, r.st, r.p.hp, r.p.name]).join(); if (key === hudKey) return; hudKey = key;
-  const q = $('squad'); q.textContent = '';
+  const q = $('squad'); q.textContent = ''; q.classList.toggle('many', rows.length > 4);
   rows.forEach(({ p, i, on, help, st }) => { const b = document.createElement('button'); b.className = (on ? 'on ' : '') + (help ? 'help ' : '') + (p.state === 'dead' ? 'rip' : ''); b.title = p.name; b.style.setProperty('--k', p.color); b.innerHTML = `<div class="dish"><i></i><i></i></div><span class="nm">${p.name}</span><span class="st">${st}</span><div class="hp">${[...Array(maxHp())].map((_, k) => `<i class="${k < p.hp ? '' : 'x'}"></i>`).join('')}</div>`; b.onpointerdown = e => { e.preventDefault(); if (canDrive(p)) become(i); }; q.append(b); });
 }
 function plateTags() {
@@ -584,7 +603,7 @@ function drawCard(p, head, cause, facts, broke) {
 
 /* ---------- buttons ---------- */
 const start = () => { Sfx.init(); newGame(); };
-$('b-start').onclick = start; $('b-again').onclick = start; $('b-pause').onclick = () => pause(true); $('b-resume').onclick = () => pause(false); $('b-mute').onclick = mute; $('b-pov').onclick = pov; if (Sfx.muted) $('b-mute').textContent = 'Unmute';
+$('b-start').onclick = start; $('b-again').onclick = start; $('b-pause').onclick = () => pause(true); $('b-resume').onclick = () => pause(false); $('b-mute').onclick = mute; $('b-pov').onclick = pov; names();
 ['b-pause', 'b-mute', 'b-pov'].forEach(i => $(i).addEventListener('click', e => e.currentTarget.blur()));
 $('b-copy').onclick = async e => { const b = e.currentTarget; try { await navigator.clipboard.writeText(obit); b.textContent = 'Copied. Go traumatize the group chat.'; } catch (x) { b.textContent = 'Copy blocked, sorry'; } setTimeout(() => b.textContent = 'Copy obituary text', 2200); };
 { // Saving is a plain download everywhere, except inside a Claude artifact, which has its own save prompt.
@@ -597,12 +616,16 @@ $('b-copy').onclick = async e => { const b = e.currentTarget; try { await naviga
 /* ---------- camera and frame ---------- */
 const look = V3(0, 0, 0), want = V3(), eyeP = V3(0, 16, 16), tmp = V3();
 function camera(dt) {
-  const narrow = clamp((1.65 - W / H) / 1.1, 0, 1); cam.clearViewOffset(); let fov = 34;
+  const v = view(), asp = v.w / v.h; cam.aspect = asp; let fov = 34;
   if (G.mode === 'title') { const n = W / H < 1; hero.pos.x = W / H < .72 ? .42 : n ? 1.02 : clamp(1.687 * W / H - 1.68, 0, 1.02); want.set(n ? 0 : -.75, n ? (W / H < .72 ? -.35 : .55) : 1.5, 5); eyeP.set(n ? 0 : -.75, n ? 2.1 : 1.95, n ? 12.4 : 10.6); cam.position.copy(eyeP); cam.lookAt(want); cam.fov = 38; cam.updateProjectionMatrix(); look.set(0, 0, 0); return; }
   const p = active();
   if (G.focus && G.slow > 0) { want.copy(G.focus); tmp.set(G.focus.x, 6.5, G.focus.z + 7.5); }
   else if (G.pov && p && p.state !== 'dead') { const h = p.state === 'table' || p.state === 'done' ? Math.PI : p.yaw, s = Math.sin(h), c = Math.cos(h); want.set(p.pos.x + s * 5, p.pos.y + .7, p.pos.z + c * 5); tmp.set(p.pos.x - s * .85, p.pos.y + 1.45, p.pos.z - c * .85); fov = 72; }
-  else { const px = p ? p.pos.x : 0, pz = p ? p.pos.z : 0, fx = px * (.14 + narrow * .72), d = 1 + narrow * .4; want.set(fx, 0, -1.15 + pz * .08); tmp.set(fx, 16.4 * d, 15.2 * d + pz * .08); }
+  else {
+    // Pull back until about 15 floor units fit across. Tall views also look down more steeply and follow the plate sideways.
+    const px = p ? p.pos.x : 0, pz = p ? p.pos.z : 0, tall = clamp((1.25 - asp) / .4, 0, 1), fx = px * (.14 + tall * .3), d = Math.max(22.6, 15 / (.6114 * asp)), a = .786 + tall * .2;
+    want.set(fx, 0, -1.15 + tall * .35 + pz * .08); tmp.set(fx, Math.sin(a) * d, want.z + Math.cos(a) * d);
+  }
   const k = G.pov && !G.focus ? 14 : 5; look.lerp(want, 1 - Math.exp(-k * dt)); eyeP.lerp(tmp, 1 - Math.exp(-k * dt)); cam.position.copy(eyeP); shake = Math.max(0, shake - dt * 1.6); if (shake) cam.position.add(tmp.set(rand(-1, 1) * shake, rand(-1, 1) * shake, 0).multiplyScalar(.45)); cam.lookAt(look); cam.fov = damp(cam.fov, fov, 7, dt); cam.updateProjectionMatrix();
 }
 function step(real) {
@@ -620,12 +643,14 @@ function step(real) {
   const a = active(); ring.visible = !!a && a.state === 'idle' && !a.air && !G.pov; if (ring.visible) { ring.position.set(a.pos.x, a.pos.x < -8.2 && a.pos.z < -.6 ? .14 : .025, a.pos.z); ring.material.color.setHex(a.wob > .3 ? PAL.tomato : PAL.mustard); }
   for (const g of [...G.guests, chef]) if (g.tag && g.sayT > 0 && (g.sayT -= dt) <= 0) { const s = g.tag.querySelector('.say'); if (s) s.remove(); }
 }
-function labels() { if (G.mode !== 'play') return; for (const g of G.guests) if (g.tag) { place(g.tag, g.pos.x, g.pos.y + (g.pic.hidden ? 2.95 : 3.75), g.pos.z); const s = g.sayT > 0 && g.tag.querySelector('.say'); if (s) { const x = (pr.x + 1) / 2 * W, h = s.offsetWidth / 2 + 8; s.style.translate = `${clamp(x, h, Math.max(h, W - h)) - x}px 0`; } } place(chef.tag, 2.7, 2.2, -6.3); plateTags(); hud(); }
+function labels() { if (G.mode !== 'play') return; for (const g of G.guests) if (g.tag) { place(g.tag, g.pos.x, g.pos.y + (touch ? 2.85 : g.pic.hidden ? 2.95 : 3.75), g.pos.z); const s = g.sayT > 0 && g.tag.querySelector('.say'); if (s) { const v = view(), x = (pr.x + 1) / 2 * v.w, h = s.offsetWidth / 2 + 6; s.style.translate = `${clamp(x, h, Math.max(h, v.w - h)) - x}px 0`; } } place(chef.tag, 2.7, 2.2, -6.3); plateTags(); hud(); }
 function render() {
-  renderer.setViewport(0, 0, W, H); renderer.setScissorTest(false); renderer.shadowMap.autoUpdate = true; renderer.render(scene, cam);
+  const v = view(), y0 = H - v.y - v.h; renderer.setScissorTest(false);
+  if (v !== FULL && touch) { renderer.setViewport(0, 0, W, H); renderer.setClearColor(PAL.deep); renderer.clear(); renderer.setScissor(v.x, y0, v.w, v.h); renderer.setScissorTest(true); }
+  renderer.setViewport(v.x, y0, v.w, v.h); renderer.shadowMap.autoUpdate = true; renderer.render(scene, cam);
   const g = G.mode === 'play' && !G.pov && !G.slow ? G.guests.filter(g => g.plate && ['eat', 'photo'].includes(g.state)).sort((a, b) => a.time - b.time)[0] : null; const box = $('cam');
   // Open in the front corner whose table is free, so the feed never hides a plate in trouble.
-  if (g && box.hidden) { const busy = t => !!(t.guest || t.plate); box.classList.toggle('left', busy(tables[5]) && !busy(tables[3])); }
+  if (g && box.hidden) { const busy = t => !!(t.guest || t.plate); const a = active(); box.classList.toggle('left', touch ? !!a && a.pos.x > 0 : busy(tables[5]) && !busy(tables[3])); }
   box.hidden = !g; if (!g) return;
   const r = $('cam').getBoundingClientRect(), p = g.plate; pip.position.set(p.pos.x + .12, p.pos.y + .45, p.pos.z + .36); tmp.set(g.pos.x, g.pos.y + 1.92, g.pos.z + .2); pip.lookAt(tmp); $('camtext').textContent = g.state === 'photo' ? 'say cheese' : g.kind === 'chad' ? 'rep ' + (1 + (g.time * .7 | 0)) : ['help', 'nom', 'why', 'nom nom'][(g.time * 1.4 | 0) % 4];
   renderer.setViewport(r.left + 4, H - r.bottom + 4, r.width - 8, r.height - 8); renderer.setScissor(r.left + 4, H - r.bottom + 4, r.width - 8, r.height - 8); renderer.setScissorTest(true); renderer.shadowMap.autoUpdate = false;
